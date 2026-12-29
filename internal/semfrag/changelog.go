@@ -771,7 +771,7 @@ func renderStablePromotion(options PromoteOptions, document ChangelogDocument, p
 			return "", "", err
 		}
 		if comparison > 0 {
-			return "", "", fmt.Errorf("cannot promote to %s: pending section %s targets a higher version", base, block.Version)
+			return "", "", fmt.Errorf("cannot promote to %s: pending prerelease %s targets a higher version", base, block.Version)
 		}
 		consumed = append(consumed, block)
 		index++

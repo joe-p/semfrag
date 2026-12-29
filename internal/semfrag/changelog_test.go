@@ -787,7 +787,7 @@ func TestPromoteStableRejectsHigherPendingPrerelease(t *testing.T) {
 
 	for _, dryRun := range []bool{true, false} {
 		result, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: ChannelStable, DryRun: dryRun, Order: testOrder, Now: testDate})
-		assertErrorContains(t, err, "cannot promote to 9.3.0: pending section 9.4.0-alpha.1 targets a higher version")
+		assertErrorContains(t, err, "cannot promote to 9.3.0: pending prerelease 9.4.0-alpha.1 targets a higher version")
 		assertEqual(t, result, PromoteResult{})
 		assertEqual(t, readFile(t, output), before)
 	}
