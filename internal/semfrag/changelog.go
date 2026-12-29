@@ -100,7 +100,9 @@ type LatestResult struct {
 
 // NotesOptions configures Notes.
 type NotesOptions struct {
-	Output string
+	Output  string
+	Types   SectionTypes
+	Exclude []string
 }
 
 // NotesResult reports the latest release's notes.
@@ -369,7 +371,12 @@ func resolveNextVersion(blocks []VersionBlock, sections []Section, bump map[stri
 	if err != nil {
 		return "", "", "", err
 	}
-	version, err := HighestBase(append([]string{bumped}, prereleaseBases...)...)
+	candidates := append([]string{bumped}, prereleaseBases...)
+	if level == "" && len(blocks) > 0 && blocks[0].Unreleased {
+		// Non-bumping sections can ship with a version that's already queued.
+		candidates = append(candidates, blocks[0].Version)
+	}
+	version, err := HighestBase(candidates...)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -439,6 +446,15 @@ func Generate(options GenerateOptions) (GenerateResult, error) {
 	version, level, previous, err := resolveNextVersion(blocks, sections, options.Bump)
 	if err != nil {
 		return GenerateResult{}, err
+	}
+	if previous != "" {
+		comparison, err := CompareBase(version, previous)
+		if err != nil {
+			return GenerateResult{}, err
+		}
+		if comparison <= 0 {
+			return GenerateResult{Fragments: names, Previous: previous, Cleared: []string{}}, nil
+		}
 	}
 	title := version + " - " + UnreleasedMarker
 	entry := RenderChangelog(sections, title)
@@ -578,7 +594,7 @@ func Notes(options NotesOptions) (NotesResult, error) {
 	if err != nil {
 		return NotesResult{}, err
 	}
-	document, err := ParseChangelogDocument(string(data), nil)
+	document, err := ParseChangelogDocument(string(data), options.Types)
 	if err != nil {
 		return NotesResult{}, err
 	}
@@ -586,8 +602,11 @@ func Notes(options NotesOptions) (NotesResult, error) {
 	if err != nil {
 		return NotesResult{}, err
 	}
-	lines := strings.Split(released.Raw, "\n")
-	notes := strings.TrimLeft(strings.Join(lines[1:], "\n"), "\n")
+	_, notes, _ := strings.Cut(released.Raw, "\n")
+	if len(options.Exclude) > 0 {
+		notes = filterSections(notes, options.Exclude)
+	}
+	notes = strings.TrimLeft(notes, "\n")
 	notes = strings.TrimRightFunc(notes, unicode.IsSpace)
 	return NotesResult{Version: released.Version, Notes: notes}, nil
 }

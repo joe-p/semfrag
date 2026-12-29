@@ -96,14 +96,17 @@ Promotion:
 Config file:
   A JSON object with a "sections" array listing the allowed sections in the order
   they should appear. Each section has a "title", an optional semantic version
-  "bump" level (MAJOR, MINOR or PATCH) and an optional "type" of "list" (the
-  default) or "raw", e.g.
+  "bump" level (MAJOR, MINOR or PATCH), an optional "type" of "list" (the
+  default) or "raw", and an optional boolean "notes" (default true). Set
+  "notes": false to keep a section in the changelog but omit it from release
+  notes, e.g.
 
     {
       "sections": [
         { "title": "Breaking Changes", "bump": "MAJOR" },
         { "title": "Features", "bump": "MINOR" },
         { "title": "Fixes", "bump": "PATCH" },
+        { "title": "Internal", "notes": false },
         { "title": "Upgrade Guide", "type": "raw" }
       ]
     }
@@ -200,18 +203,25 @@ func run(argv []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "%s\n", result.Version)
 		return nil
-	case "notes":
-		result, err := semfrag.Notes(semfrag.NotesOptions{Output: output})
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "%s\n", result.Notes)
-		return nil
 	}
 
 	config, err := semfrag.LoadConfig(args.config)
 	if err != nil {
 		return err
+	}
+
+	if command == "notes" {
+		options := semfrag.NotesOptions{Output: output}
+		if config != nil {
+			options.Types = config.Types()
+			options.Exclude = config.ExcludeFromNotes()
+		}
+		result, err := semfrag.Notes(options)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "%s\n", result.Notes)
+		return nil
 	}
 	order, bumps, types := configSettings(config)
 
@@ -284,6 +294,13 @@ func runInit(args cliArgs, stdout io.Writer, dir, output string) error {
 
 func reportGenerate(stdout, stderr io.Writer, output string, args cliArgs, result semfrag.GenerateResult) error {
 	if result.Entry == "" {
+		if output == "-" {
+			return nil
+		}
+		if len(result.Fragments) > 0 {
+			fmt.Fprintf(stdout, "No version-bumping changelog fragments found; keeping %d fragment(s).\n", len(result.Fragments))
+			return nil
+		}
 		fmt.Fprint(stdout, "No changelog fragments found.\n")
 		return nil
 	}

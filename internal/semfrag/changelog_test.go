@@ -203,17 +203,126 @@ func TestGenerateDoesNothingWithoutFragments(t *testing.T) {
 	assertEqual(t, fileExists(output), false)
 }
 
-func TestGenerateKeepsLastReleasedVersionWhenNoBumps(t *testing.T) {
+func TestGenerateSkipsNonBumpingFragmentsAfterRelease(t *testing.T) {
 	_, dir, output := makeRoot(t)
-	writeFile(t, output, "# 1.2.3\n\n## Features\n\n- old\n")
-	writeFile(t, filepath.Join(dir, "docs.md"), "## Docs\n\n- docs\n")
+	original := "# 1.2.3\n\n## Features\n\n- old\n"
+	writeFile(t, output, original)
+	docs := filepath.Join(dir, "docs.md")
+	writeFile(t, docs, "## Docs\n\n- docs\n")
 
-	result, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false, Order: []string{"Docs"}, Bump: map[string]BumpLevel{}})
+	order := orderWith("Docs")
+	result, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false, Order: order, Bump: testBump})
 	if err != nil {
 		t.Fatalf("Generate returned error: %v", err)
 	}
-	assertEqual(t, result.Version, "1.2.3")
+	assertEqual(t, result.Written, false)
+	assertEqual(t, result.Entry, "")
+	assertEqual(t, result.Version, "")
 	assertEqual(t, result.Level, BumpLevel(""))
+	assertEqual(t, result.Previous, "1.2.3")
+	assertEqual(t, result.Fragments, []string{"docs.md"})
+	assertEqual(t, len(result.Cleared), 0)
+	assertEqual(t, readFile(t, output), original)
+	assertEqual(t, fileExists(docs), true)
+
+	// Once a bumping fragment arrives, both merge into the next unreleased section.
+	fix := filepath.Join(dir, "fix.md")
+	writeFile(t, fix, "## Fixes\n\n- fix\n")
+	next, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false, Order: order, Bump: testBump})
+	if err != nil {
+		t.Fatalf("Generate returned error: %v", err)
+	}
+	assertEqual(t, next.Written, true)
+	assertEqual(t, next.Version, "1.2.4")
+	assertEqual(t, next.Level, BumpPatch)
+	assertEqual(t, next.Cleared, []string{"docs.md", "fix.md"})
+	assertEqual(t, readFile(t, output), "# 1.2.4 - UNRELEASED\n\n## Fixes\n\n- fix\n\n## Docs\n\n- docs\n\n# 1.2.3\n\n## Features\n\n- old\n")
+	assertEqual(t, fileExists(docs), false)
+	assertEqual(t, fileExists(fix), false)
+}
+
+func TestGenerateMergesNonBumpingFragmentsIntoExistingUnreleasedBump(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	writeFile(t, output, "# 1.3.0 - UNRELEASED\n\n## Features\n\n- feat\n\n# 1.2.3\n\n## Features\n\n- old\n")
+	docs := filepath.Join(dir, "docs.md")
+	writeFile(t, docs, "## Docs\n\n- docs\n")
+
+	result, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false, Order: orderWith("Docs"), Bump: testBump})
+	if err != nil {
+		t.Fatalf("Generate returned error: %v", err)
+	}
+	assertEqual(t, result.Written, true)
+	assertEqual(t, result.Version, "1.3.0")
+	assertEqual(t, result.Level, BumpMinor)
+	assertEqual(t, result.Cleared, []string{"docs.md"})
+	assertEqual(t, readFile(t, output), "# 1.3.0 - UNRELEASED\n\n## Features\n\n- feat\n\n## Docs\n\n- docs\n\n# 1.2.3\n\n## Features\n\n- old\n")
+	assertEqual(t, fileExists(docs), false)
+}
+
+func TestGenerateKeepsQueuedVersionForNonBumpingFragments(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	writeFile(t, output, "# 1.3.0 - UNRELEASED\n\n# 1.2.3\n\n## Features\n\n- old\n")
+	writeFile(t, filepath.Join(dir, "docs.md"), "## Docs\n\n- docs\n")
+
+	order := orderWith("Docs")
+	result, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, Order: order, Bump: testBump})
+	if err != nil {
+		t.Fatalf("Generate returned error: %v", err)
+	}
+	assertEqual(t, result.Version, "1.3.0")
+	assertEqual(t, result.Level, BumpLevel(""))
+	assertEqual(t, result.Cleared, []string{"docs.md"})
+	assertEqual(t, readFile(t, output), "# 1.3.0 - UNRELEASED\n\n## Docs\n\n- docs\n\n# 1.2.3\n\n## Features\n\n- old\n")
+
+	promoted, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: ChannelStable, Order: order, Now: testDate})
+	if err != nil {
+		t.Fatalf("Promote returned error: %v", err)
+	}
+	assertEqual(t, promoted.Version, "1.3.0")
+}
+
+func TestGenerateMergesNonBumpingFragmentsDuringPrereleaseCycle(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	writeFile(t, output, "# 1.3.0-alpha.1 - "+releasedOn+"\n\n## Features\n\n- feat\n\n# 1.2.3\n\n## Features\n\n- old\n")
+	docs := filepath.Join(dir, "docs.md")
+	writeFile(t, docs, "## Docs\n\n- docs\n")
+
+	result, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false, Order: orderWith("Docs"), Bump: testBump})
+	if err != nil {
+		t.Fatalf("Generate returned error: %v", err)
+	}
+	assertEqual(t, result.Written, true)
+	assertEqual(t, result.Version, "1.3.0")
+	assertEqual(t, result.Level, BumpLevel(""))
+	assertEqual(t, result.Cleared, []string{"docs.md"})
+	assertEqual(t, readFile(t, output), "# 1.3.0 - UNRELEASED\n\n## Docs\n\n- docs\n\n# 1.3.0-alpha.1 - "+releasedOn+"\n\n## Features\n\n- feat\n\n# 1.2.3\n\n## Features\n\n- old\n")
+	assertEqual(t, fileExists(docs), false)
+}
+
+func TestGenerateAllowsNonBumpingFragmentsForInitialRelease(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	writeFile(t, output, "# 0.1.0 - UNRELEASED\n")
+	docs := filepath.Join(dir, "docs.md")
+	writeFile(t, docs, "## Docs\n\n- docs\n")
+
+	result, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false, Order: orderWith("Docs"), Bump: testBump})
+	if err != nil {
+		t.Fatalf("Generate returned error: %v", err)
+	}
+	assertEqual(t, result.Written, true)
+	assertEqual(t, result.Version, "0.1.0")
+	assertEqual(t, result.Previous, "")
+	assertEqual(t, result.Cleared, []string{"docs.md"})
+	assertEqual(t, readFile(t, output), "# 0.1.0 - UNRELEASED\n\n## Docs\n\n- docs\n")
+}
+
+func TestGenerateValidatesNonBumpingFragmentsBeforeSkipping(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	writeFile(t, output, "# 1.2.3\n\n## Features\n\n- old\n")
+	writeFile(t, filepath.Join(dir, "bad.md"), "## Unknown\n\n- oops\n")
+
+	_, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: true, Order: orderWith("Docs"), Bump: testBump})
+	assertErrorContains(t, err, `unknown changelog section "## Unknown"`)
 }
 
 func TestPromoteStableRemovesUnreleasedMarker(t *testing.T) {
@@ -278,6 +387,71 @@ func TestNotesTreatsPrereleaseAsLatestRelease(t *testing.T) {
 		t.Fatalf("Notes returned error: %v", err)
 	}
 	assertEqual(t, result, NotesResult{Version: "1.0.1-alpha.1", Notes: "## Fixes\n\n- Preview"})
+}
+
+func TestNotesExcludesSectionsNotShownInReleaseNotes(t *testing.T) {
+	_, _, output := makeRoot(t)
+	writeFile(t, output, "# 1.2.0\n\n## Features\n\n- Added\n\n## Internal\n\n- Run prettier --fix\n")
+
+	result, err := Notes(NotesOptions{Output: output, Exclude: []string{"Internal"}})
+	if err != nil {
+		t.Fatalf("Notes returned error: %v", err)
+	}
+	assertEqual(t, result, NotesResult{Version: "1.2.0", Notes: "## Features\n\n- Added"})
+
+	all, err := Notes(NotesOptions{Output: output})
+	if err != nil {
+		t.Fatalf("Notes returned error: %v", err)
+	}
+	assertEqual(t, all.Notes, "## Features\n\n- Added\n\n## Internal\n\n- Run prettier --fix")
+}
+
+func TestNotesPreservesVisibleMarkdown(t *testing.T) {
+	_, _, output := makeRoot(t)
+	fixes := "##   Fixes\n- First line  \n  continued\n\n```md\n## Internal\n```\n\n"
+	internal := "## Internal\n\n```md\n## Features\n```\n\n- Hide me\n\n"
+	features := "## Features\n\n- Added"
+	writeFile(t, output, "# 1.2.0\n\n"+fixes+internal+features+"\n")
+
+	for _, test := range []struct {
+		name    string
+		exclude []string
+		want    string
+	}{
+		{"no exclusions", nil, fixes + internal + features},
+		{"exclude internal", []string{"Internal"}, fixes + features},
+		{"exclude all", []string{"Fixes", "Internal", "Features"}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := Notes(NotesOptions{Output: output, Exclude: test.exclude})
+			if err != nil {
+				t.Fatalf("Notes returned error: %v", err)
+			}
+			assertEqual(t, result.Notes, test.want)
+		})
+	}
+}
+
+func TestGenerateKeepsChangelogOnlySectionsInChangelog(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	writeFile(t, output, "# 1.2.3\n\n## Features\n\n- Old\n")
+	writeFile(t, filepath.Join(dir, "internal.md"), "## Internal\n\n- Run prettier --fix\n")
+	writeFile(t, filepath.Join(dir, "feature.md"), "## Features\n\n- New feature\n")
+
+	result, err := Generate(GenerateOptions{
+		Dir:    dir,
+		Output: output,
+		Clear:  true,
+		DryRun: false,
+		Order:  []string{"Features", "Internal"},
+		Bump:   map[string]BumpLevel{"Features": BumpMinor},
+	})
+	if err != nil {
+		t.Fatalf("Generate returned error: %v", err)
+	}
+	assertEqual(t, result.Version, "1.3.0")
+	assertEqual(t, result.Level, BumpMinor)
+	assertEqual(t, readFile(t, output), "# 1.3.0 - UNRELEASED\n\n## Features\n\n- New feature\n\n## Internal\n\n- Run prettier --fix\n\n# 1.2.3\n\n## Features\n\n- Old\n")
 }
 
 func TestNotesFailsWithoutReleasedVersion(t *testing.T) {
@@ -475,7 +649,7 @@ func TestInvalidFragmentsLeaveEverythingUntouched(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "good.md"), "## Fixes\n- Good fix\n")
 	writeFile(t, filepath.Join(dir, "bad.md"), "Forgot the heading\n")
 
-	_, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false})
+	_, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false, Order: testOrder, Bump: testBump})
 	assertErrorContains(t, err, "bad.md: line 1")
 	assertEqual(t, readFile(t, output), original)
 	assertEqual(t, readDir(t, dir), []string{"bad.md", "good.md"})
@@ -489,7 +663,7 @@ func TestInvalidVersionHeadingsCannotDiscardHistory(t *testing.T) {
 		"# 1.2.3\n\n## Fixes\n- old\n\n# 1.2.4 - UNRELEASED\n\n## Fixes\n- pending\n",
 	} {
 		writeFile(t, output, original)
-		_, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false})
+		_, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false, Order: testOrder, Bump: testBump})
 		if err == nil {
 			t.Fatalf("expected error for %q", original)
 		}
@@ -568,7 +742,7 @@ func TestFailedAtomicReplacementLeavesOriginalIntact(t *testing.T) {
 	}
 	defer func() { renameFile = originalRename }()
 
-	_, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false})
+	_, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false, Order: testOrder, Bump: testBump})
 	assertErrorContains(t, err, "Simulated rename failure")
 	failRename = false
 	assertEqual(t, readFile(t, output), original)

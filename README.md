@@ -258,7 +258,9 @@ gh release create "v$(semfrag latest)" --notes "$(semfrag notes)"
 ```
 
 Like `latest`, it skips a top ` - UNRELEASED` section, counts prereleases as
-released, and fails if the changelog has no released version yet.
+released, and fails if the changelog has no released version yet. Sections
+configured with `"notes": false` stay in `CHANGELOG.md` but are left out of
+release notes.
 
 ### Pre-releases
 
@@ -512,6 +514,7 @@ each section implies:
     { "title": "Breaking Changes", "bump": "MAJOR" },
     { "title": "Fixes", "bump": "PATCH" },
     { "title": "Features", "bump": "MINOR" },
+    { "title": "Internal", "notes": false },
     { "title": "Upgrade Guide", "type": "raw" }
   ]
 }
@@ -519,7 +522,17 @@ each section implies:
 
 - `title` is required and must be unique.
 - `bump` is optional and must be `MAJOR`, `MINOR`, or `PATCH` (case-insensitive).
+  A section without a bump does not affect version bumps. When all pending
+  fragments are non-bumping after a release (and there is no existing unreleased
+  or prerelease bump), `generate` leaves the changelog untouched and keeps those
+  fragments in `changelog.d/` to ship with the next release.
 - `type` is optional and must be `list` (the default) or `raw` (case-insensitive).
+- `notes` is optional and must be a boolean (default: `true`). Set it to `false`
+  to keep the section in the changelog while omitting it from release notes and
+  `semfrag notes`. Omit `bump` too for changelog-only entries such as chores: a
+  section like `{ "title": "Internal", "notes": false }` records a
+  `chore: run prettier --fix` entry in the changelog without changing the
+  version or publishing it in release notes.
 - A fragment section that is not listed causes an error.
 
 The highest bump level among the pending sections is applied to the last released
