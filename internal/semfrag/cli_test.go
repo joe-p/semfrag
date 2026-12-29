@@ -117,6 +117,20 @@ func TestCLINotesPrintsLatestReleaseBody(t *testing.T) {
 	}
 }
 
+func TestCLINotesExcludesConfiguredSections(t *testing.T) {
+	root, _, output := cliRoot(t)
+	cliWrite(t, output, "# 1.0.0\n\n## Features\n\n- Released\n\n## Internal\n\n- Run prettier --fix\n")
+	cliWrite(t, filepath.Join(root, "semfrag.json"), `{"sections":[{"title":"Features","bump":"MINOR"},{"title":"Internal","notes":false}]}`)
+
+	stdout, err := runCLI(t, root, "notes")
+	if err != nil {
+		t.Fatalf("runCLI returned error: %v", err)
+	}
+	if stdout != "## Features\n\n- Released\n" {
+		t.Fatalf("got %q, want %q", stdout, "## Features\n\n- Released\n")
+	}
+}
+
 func TestCLIPromoteRequiresKnownChannel(t *testing.T) {
 	root, _, output := cliRoot(t)
 	original := "# 1.0.1 - UNRELEASED\n\n## Fixes\n- fix\n"
@@ -276,5 +290,36 @@ func TestCLIInitWritesInitialVersionAndConfig(t *testing.T) {
 	}
 	if config.Sections[0].Bump != semfrag.BumpMinor {
 		t.Fatalf("expected first section bump MINOR, got %q", config.Sections[0].Bump)
+	}
+}
+
+func TestCLIGenerateSkipsNonBumpingFragments(t *testing.T) {
+	root, dir, output := cliRoot(t)
+	original := "# 1.0.0\n\n## Features\n\n- Released\n"
+	cliWrite(t, output, original)
+	cliWrite(t, filepath.Join(root, "semfrag.json"), `{"sections":[{"title":"Features","bump":"MINOR"},{"title":"Internal","notes":false}]}`)
+	fragment := filepath.Join(dir, "chore.md")
+	cliWrite(t, fragment, "## Internal\n\n- Run prettier --fix\n")
+
+	stdout, err := runCLI(t, root, "generate")
+	if err != nil {
+		t.Fatalf("runCLI generate returned error: %v", err)
+	}
+	if stdout != "No version-bumping changelog fragments found; keeping 1 fragment(s).\n" {
+		t.Fatalf("unexpected stdout: %q", stdout)
+	}
+	if got := cliRead(t, output); got != original {
+		t.Fatalf("changelog was modified: %q", got)
+	}
+	if _, err := os.Stat(fragment); err != nil {
+		t.Fatalf("fragment was cleared: %v", err)
+	}
+
+	preview, err := runCLI(t, root, "generate", "-o", "-")
+	if err != nil {
+		t.Fatalf("runCLI generate -o - returned error: %v", err)
+	}
+	if preview != "" {
+		t.Fatalf("expected empty stdout for -o -, got %q", preview)
 	}
 }

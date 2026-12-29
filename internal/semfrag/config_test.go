@@ -26,6 +26,9 @@ func TestParseConfigRejectsInvalidFieldShapes(t *testing.T) {
 		{"numeric bump", `{"sections":[{"title":"Fixes","bump":1}]}`, "invalid bump level"},
 		{"null type", `{"sections":[{"title":"Fixes","type":null}]}`, "invalid section type"},
 		{"object type", `{"sections":[{"title":"Fixes","type":{}}]}`, "invalid section type"},
+		{"null notes", `{"sections":[{"title":"Internal","notes":null}]}`, "invalid notes setting"},
+		{"numeric notes", `{"sections":[{"title":"Internal","notes":1}]}`, "invalid notes setting"},
+		{"string notes", `{"sections":[{"title":"Internal","notes":"false"}]}`, "invalid notes setting"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := ParseConfig(test.raw, "test")
@@ -79,6 +82,23 @@ func TestParseConfigReadsAndNormalizesSectionTypes(t *testing.T) {
 		{Title: "Details", Type: SectionRaw},
 	}})
 	assertEqual(t, config.Types(), SectionTypes{"Details": SectionRaw})
+}
+
+func TestParseConfigReadsNotesVisibility(t *testing.T) {
+	config, err := ParseConfig(
+		`{"sections":[{"title":"Fixes","bump":"PATCH"},{"title":"Internal","notes":false},{"title":"Features","notes":true}]}`,
+		"test",
+	)
+	if err != nil {
+		t.Fatalf("ParseConfig returned error: %v", err)
+	}
+	if config.Sections[1].Notes == nil || *config.Sections[1].Notes != false {
+		t.Fatalf("expected Internal notes false, got %v", config.Sections[1].Notes)
+	}
+	if config.Sections[2].Notes == nil || *config.Sections[2].Notes != true {
+		t.Fatalf("expected Features notes true, got %v", config.Sections[2].Notes)
+	}
+	assertEqual(t, config.ExcludeFromNotes(), []string{"Internal"})
 }
 
 func TestParseConfigRejectsInvalidBumpLevels(t *testing.T) {

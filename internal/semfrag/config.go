@@ -19,6 +19,10 @@ type SectionConfig struct {
 	Title string      `json:"title"`
 	Bump  BumpLevel   `json:"bump,omitempty"`
 	Type  SectionType `json:"type,omitempty"`
+	// Notes controls whether the section appears in release notes. Nil means
+	// true; false keeps the section in the changelog while omitting it from
+	// `semfrag notes`.
+	Notes *bool `json:"notes,omitempty"`
 }
 
 // ChangelogConfig lists the allowed sections in display order.
@@ -55,6 +59,17 @@ func (c ChangelogConfig) Types() SectionTypes {
 		}
 	}
 	return types
+}
+
+// ExcludeFromNotes returns the titles of sections configured with "notes": false.
+func (c ChangelogConfig) ExcludeFromNotes() []string {
+	titles := []string{}
+	for _, section := range c.Sections {
+		if section.Notes != nil && !*section.Notes {
+			titles = append(titles, section.Title)
+		}
+	}
+	return titles
 }
 
 // DefaultConfig returns the default sections for a starting version. A 0.y.z
@@ -110,6 +125,7 @@ func ParseConfig(raw, source string) (ChangelogConfig, error) {
 			Title json.RawMessage `json:"title"`
 			Bump  json.RawMessage `json:"bump"`
 			Type  json.RawMessage `json:"type"`
+			Notes json.RawMessage `json:"notes"`
 		}
 		if bytes.TrimSpace(entry)[0] != '{' {
 			return ChangelogConfig{}, fmt.Errorf("%s: sections[%d] must be an object", source, index)
@@ -141,6 +157,13 @@ func ParseConfig(raw, source string) (ChangelogConfig, error) {
 				return ChangelogConfig{}, fmt.Errorf("%s: invalid section type for %q: %s, expected list or raw", source, title, sectionType)
 			}
 			section.Type = SectionType(strings.ToLower(kind))
+		}
+		if notes := sectionObject.Notes; notes != nil {
+			var include bool
+			if bytes.Equal(bytes.TrimSpace(notes), []byte("null")) || json.Unmarshal(notes, &include) != nil {
+				return ChangelogConfig{}, fmt.Errorf("%s: invalid notes setting for %q: %s, expected true or false", source, title, notes)
+			}
+			section.Notes = &include
 		}
 		result = append(result, section)
 	}

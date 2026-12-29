@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // GenerateOptions configures Generate.
@@ -100,7 +99,9 @@ type LatestResult struct {
 
 // NotesOptions configures Notes.
 type NotesOptions struct {
-	Output string
+	Output  string
+	Types   SectionTypes
+	Exclude []string
 }
 
 // NotesResult reports the latest release's notes.
@@ -440,6 +441,15 @@ func Generate(options GenerateOptions) (GenerateResult, error) {
 	if err != nil {
 		return GenerateResult{}, err
 	}
+	if previous != "" {
+		comparison, err := CompareBase(version, previous)
+		if err != nil {
+			return GenerateResult{}, err
+		}
+		if comparison <= 0 {
+			return GenerateResult{Fragments: names, Previous: previous, Cleared: []string{}}, nil
+		}
+	}
 	title := version + " - " + UnreleasedMarker
 	entry := RenderChangelog(sections, title)
 
@@ -578,7 +588,7 @@ func Notes(options NotesOptions) (NotesResult, error) {
 	if err != nil {
 		return NotesResult{}, err
 	}
-	document, err := ParseChangelogDocument(string(data), nil)
+	document, err := ParseChangelogDocument(string(data), options.Types)
 	if err != nil {
 		return NotesResult{}, err
 	}
@@ -586,10 +596,18 @@ func Notes(options NotesOptions) (NotesResult, error) {
 	if err != nil {
 		return NotesResult{}, err
 	}
-	lines := strings.Split(released.Raw, "\n")
-	notes := strings.TrimLeft(strings.Join(lines[1:], "\n"), "\n")
-	notes = strings.TrimRightFunc(notes, unicode.IsSpace)
-	return NotesResult{Version: released.Version, Notes: notes}, nil
+	excluded := make(map[string]bool, len(options.Exclude))
+	for _, title := range options.Exclude {
+		excluded[title] = true
+	}
+	sections := make([]Section, 0, len(released.Sections))
+	for _, section := range released.Sections {
+		if excluded[section.Title] {
+			continue
+		}
+		sections = append(sections, section)
+	}
+	return NotesResult{Version: released.Version, Notes: renderSections(sections)}, nil
 }
 
 func promotePrerelease(options PromoteOptions, document ChangelogDocument, channel PromoteChannel) (PromoteResult, error) {

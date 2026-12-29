@@ -305,9 +305,9 @@ func assertKnownSection(title string, order []string) error {
 	return fmt.Errorf("unknown changelog section %q, expected one of: %s", "## "+title, strings.Join(quoted, ", "))
 }
 
-// RenderChangelog renders sections under a "# <title>" heading.
-func RenderChangelog(sections []Section, title string) string {
-	parts := []string{"# " + title}
+// renderSections renders sections without a version heading.
+func renderSections(sections []Section) string {
+	parts := []string{}
 	for _, section := range sections {
 		if section.Type == SectionRaw {
 			parts = append(parts, "## "+section.Title, section.Body)
@@ -315,7 +315,16 @@ func RenderChangelog(sections []Section, title string) string {
 			parts = append(parts, "## "+section.Title, strings.Join(section.Lines, "\n"))
 		}
 	}
-	return strings.Join(parts, "\n\n") + "\n"
+	return strings.Join(parts, "\n\n")
+}
+
+// RenderChangelog renders sections under a "# <title>" heading.
+func RenderChangelog(sections []Section, title string) string {
+	body := renderSections(sections)
+	if body == "" {
+		return "# " + title + "\n"
+	}
+	return "# " + title + "\n\n" + body + "\n"
 }
 
 // PrependChangelog places entry before existing, trimming existing's edges.
