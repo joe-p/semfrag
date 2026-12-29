@@ -223,8 +223,10 @@ suffix (or a prerelease suffix) with the release date:
 - Released 1.0!
 ```
 
-`promote` fails if the top section cannot move to the requested channel, or if
-`changelog.d` still contains pending fragments (run `generate` first).
+`promote` fails if the top section cannot move to the requested channel. Run
+`generate` first if `changelog.d` contains pending fragments. The exception is
+when promoting an existing prerelease: if all pending fragments are non-bumping,
+`promote` merges them into the release and clears them.
 
 ### Latest released version
 
@@ -296,8 +298,8 @@ semfrag promote alpha
 ```
 
 The number increments for the same version and channel (`1.0.1-alpha.1` becomes
-`1.0.1-alpha.2`), and a different channel restarts at `.1`. New fragments still
-generate a plain `1.0.1 - UNRELEASED` on top of the prerelease:
+`1.0.1-alpha.2`), and a different channel restarts at `.1`. New version-bumping
+fragments can generate a plain `1.0.1 - UNRELEASED` on top of the prerelease:
 
 ```md
 # 1.0.1 - UNRELEASED
@@ -522,11 +524,11 @@ each section implies:
 
 - `title` is required and must be unique.
 - `bump` is optional and must be `MAJOR`, `MINOR`, or `PATCH` (case-insensitive).
-  A section without a bump does not affect version bumps. When all pending
-  fragments are non-bumping after a release or prerelease (with no existing
-  unreleased bump), `generate` leaves the changelog untouched and keeps those
-  fragments in `changelog.d/` to merge with the next bumping change or fold in
-  when the prerelease is promoted.
+  A section without a bump does not affect the version. If the changelog starts
+  with a release or prerelease and all pending fragments are non-bumping,
+  `generate` leaves the changelog untouched and keeps those fragments in
+  `changelog.d/`. They are merged with the next bumping change or when the
+  existing prerelease is promoted.
 - `type` is optional and must be `list` (the default) or `raw` (case-insensitive).
 - `notes` is optional and must be a boolean (default: `true`). Set it to `false`
   to keep the section in the changelog while omitting it from release notes and
