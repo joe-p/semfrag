@@ -658,7 +658,11 @@ func promoteStable(options PromoteOptions, document ChangelogDocument) (PromoteR
 		if err != nil {
 			return PromoteResult{}, err
 		}
-		if blockBase != base {
+		comparison, err := CompareBase(blockBase, base)
+		if err != nil {
+			return PromoteResult{}, err
+		}
+		if comparison > 0 {
 			break
 		}
 		consumed = append(consumed, block)

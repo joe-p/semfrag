@@ -320,7 +320,9 @@ generate a plain `1.0.1 - UNRELEASED` on top of the prerelease:
 ```
 
 `promote stable` finalizes the version by merging the unreleased section and all
-same-version prerelease sections into `1.0.1` and removing the prerelease blocks:
+pending prerelease sections since the last stable release (including earlier
+prereleases superseded by a higher bump) into `1.0.1` and removing the
+prerelease blocks:
 
 ```md
 # 1.0.1 - January 1st, 2026

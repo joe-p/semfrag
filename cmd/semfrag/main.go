@@ -53,9 +53,10 @@ Commands:
                         prepend it to the changelog. This is the default command.
   promote <channel>     Promote the top section to a release. <channel> is one of
                         stable, alpha, beta or rc. "stable" finalizes the top
-                        unreleased or prerelease section, merging same-version
-                        prereleases. The other channels tag the top section as a
-                        prerelease. Fails if fragments are pending.
+                        unreleased or prerelease section, merging all pending
+                        prereleases since the last stable release. The other
+                        channels tag the top section as a prerelease. Fails if
+                        fragments are pending.
   latest                Print the latest released version from the changelog.
   notes                 Print the changelog body of the latest release, without
                         the version heading. Useful for release notes.
@@ -90,8 +91,9 @@ Promotion:
   the top "1.0.1 - UNRELEASED" section to "1.0.1-alpha.1 - January 1st, 2026".
   Repeating it for the same version increments the number; a different channel
   restarts at .1. New fragments still generate a plain "1.0.1 - UNRELEASED" on
-  top. "promote stable" then merges the unreleased and all "1.0.1-*" prerelease
-  sections into "1.0.1 - January 1st, 2026" and removes them.
+  top. "promote stable" then merges the unreleased section and all pending
+  prerelease sections since the last stable release into
+  "1.0.1 - January 1st, 2026" and removes them.
 
 Config file:
   A JSON object with a "sections" array listing the allowed sections in the order
