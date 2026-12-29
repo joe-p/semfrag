@@ -377,6 +377,39 @@ func TestPromoteFoldsPendingNonBumpingFragmentsIntoPrereleaseAndStable(t *testin
 	assertEqual(t, fileExists(moreDocs), false)
 }
 
+func TestPromoteKeepsHistoricalSectionTitlesWithPendingFragments(t *testing.T) {
+	for _, channel := range []PromoteChannel{ChannelRC, ChannelStable} {
+		t.Run(string(channel), func(t *testing.T) {
+			_, dir, output := makeRoot(t)
+			original := "# 1.3.0-beta.1\n\n## Bug Fixes\n\n- Fix a crash\n\n# 1.2.3\n\n## Features\n\n- Old\n"
+			writeFile(t, output, original)
+			writeFile(t, filepath.Join(dir, "docs.md"), "## Docs\n\n- Update docs\n")
+			options := PromoteOptions{Output: output, Dir: dir, Channel: channel, Order: orderWith("Docs"), Bump: testBump, Now: testDate, DryRun: true}
+
+			dry, err := Promote(options)
+			if err != nil {
+				t.Fatalf("Promote dry-run returned error: %v", err)
+			}
+			assertEqual(t, dry.Written, false)
+			assertEqual(t, readFile(t, output), original)
+			assertEqual(t, readDir(t, dir), []string{"docs.md"})
+
+			options.DryRun = false
+			result, err := Promote(options)
+			if err != nil {
+				t.Fatalf("Promote returned error: %v", err)
+			}
+			version := "1.3.0"
+			if channel == ChannelRC {
+				version += "-rc.1"
+			}
+			assertEqual(t, result, PromoteResult{Version: version, Written: true})
+			assertEqual(t, readFile(t, output), "# "+version+" - "+releasedOn+"\n\n## Docs\n\n- Update docs\n\n## Bug Fixes\n\n- Fix a crash\n\n# 1.2.3\n\n## Features\n\n- Old\n")
+			assertEqual(t, len(readDir(t, dir)), 0)
+		})
+	}
+}
+
 func TestPromoteRejectsPendingBumpingOrInvalidFragmentsDuringPrerelease(t *testing.T) {
 	_, dir, output := makeRoot(t)
 	original := "# 1.3.0-beta.1 - " + releasedOn + "\n\n## Features\n\n- feat\n\n# 1.2.3\n\n## Features\n\n- old\n"

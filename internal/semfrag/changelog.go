@@ -671,7 +671,7 @@ func promotePrerelease(options PromoteOptions, document ChangelogDocument, chann
 	}
 	sections := top.Sections
 	if len(pendingSections) > 0 {
-		sections, err = MergeSections([][]Section{top.Sections, pendingSections}, options.Order, options.Types)
+		sections, err = mergeSections([][]Section{top.Sections, pendingSections}, options.Order, options.Types, false)
 		if err != nil {
 			return PromoteResult{}, err
 		}
@@ -724,7 +724,7 @@ func promoteStable(options PromoteOptions, document ChangelogDocument, pendingSe
 	for _, block := range consumed {
 		groups = append(groups, block.Sections)
 	}
-	sections, err := MergeSections(groups, options.Order, options.Types)
+	sections, err := mergeSections(groups, options.Order, options.Types, false)
 	if err != nil {
 		return PromoteResult{}, err
 	}
