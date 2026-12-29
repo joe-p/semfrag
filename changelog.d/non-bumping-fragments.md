@@ -1,3 +1,3 @@
 ## Fixes
 
-- Skip generating an unreleased section when all pending fragments are non-bumping after a release (with no existing unreleased or prerelease bump), leaving those fragments in `changelog.d/` to ship with the next release.
+- Merge non-bumping fragments into an already queued unreleased version or an active prerelease. If no release is queued after a stable release, keep the fragments in `changelog.d/` to ship with the next release.

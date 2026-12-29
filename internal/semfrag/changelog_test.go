@@ -259,6 +259,28 @@ func TestGenerateMergesNonBumpingFragmentsIntoExistingUnreleasedBump(t *testing.
 	assertEqual(t, fileExists(docs), false)
 }
 
+func TestGenerateKeepsQueuedVersionForNonBumpingFragments(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	writeFile(t, output, "# 1.3.0 - UNRELEASED\n\n# 1.2.3\n\n## Features\n\n- old\n")
+	writeFile(t, filepath.Join(dir, "docs.md"), "## Docs\n\n- docs\n")
+
+	order := orderWith("Docs")
+	result, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, Order: order, Bump: testBump})
+	if err != nil {
+		t.Fatalf("Generate returned error: %v", err)
+	}
+	assertEqual(t, result.Version, "1.3.0")
+	assertEqual(t, result.Level, BumpLevel(""))
+	assertEqual(t, result.Cleared, []string{"docs.md"})
+	assertEqual(t, readFile(t, output), "# 1.3.0 - UNRELEASED\n\n## Docs\n\n- docs\n\n# 1.2.3\n\n## Features\n\n- old\n")
+
+	promoted, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: ChannelStable, Order: order, Now: testDate})
+	if err != nil {
+		t.Fatalf("Promote returned error: %v", err)
+	}
+	assertEqual(t, promoted.Version, "1.3.0")
+}
+
 func TestGenerateMergesNonBumpingFragmentsDuringPrereleaseCycle(t *testing.T) {
 	_, dir, output := makeRoot(t)
 	writeFile(t, output, "# 1.3.0-alpha.1 - "+releasedOn+"\n\n## Features\n\n- feat\n\n# 1.2.3\n\n## Features\n\n- old\n")
@@ -382,6 +404,32 @@ func TestNotesExcludesSectionsNotShownInReleaseNotes(t *testing.T) {
 		t.Fatalf("Notes returned error: %v", err)
 	}
 	assertEqual(t, all.Notes, "## Features\n\n- Added\n\n## Internal\n\n- Run prettier --fix")
+}
+
+func TestNotesPreservesVisibleMarkdown(t *testing.T) {
+	_, _, output := makeRoot(t)
+	fixes := "##   Fixes\n- First line  \n  continued\n\n```md\n## Internal\n```\n\n"
+	internal := "## Internal\n\n```md\n## Features\n```\n\n- Hide me\n\n"
+	features := "## Features\n\n- Added"
+	writeFile(t, output, "# 1.2.0\n\n"+fixes+internal+features+"\n")
+
+	for _, test := range []struct {
+		name    string
+		exclude []string
+		want    string
+	}{
+		{"no exclusions", nil, fixes + internal + features},
+		{"exclude internal", []string{"Internal"}, fixes + features},
+		{"exclude all", []string{"Fixes", "Internal", "Features"}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := Notes(NotesOptions{Output: output, Exclude: test.exclude})
+			if err != nil {
+				t.Fatalf("Notes returned error: %v", err)
+			}
+			assertEqual(t, result.Notes, test.want)
+		})
+	}
 }
 
 func TestGenerateKeepsChangelogOnlySectionsInChangelog(t *testing.T) {

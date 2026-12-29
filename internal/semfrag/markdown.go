@@ -305,9 +305,33 @@ func assertKnownSection(title string, order []string) error {
 	return fmt.Errorf("unknown changelog section %q, expected one of: %s", "## "+title, strings.Join(quoted, ", "))
 }
 
-// renderSections renders sections without a version heading.
-func renderSections(sections []Section) string {
-	parts := []string{}
+// filterSections removes sections by title without changing the retained markdown.
+func filterSections(markdown string, exclude []string) string {
+	excluded := make(map[string]bool, len(exclude))
+	for _, title := range exclude {
+		excluded[title] = true
+	}
+
+	var result strings.Builder
+	var fence fenceScanner
+	keep := true
+	for chunk := range strings.SplitAfterSeq(markdown, "\n") {
+		line := strings.TrimSuffix(chunk, "\n")
+		if isMarker, inFence := fence.scan(line, fenceStartRe); !isMarker && !inFence {
+			if match := sectionRe.FindStringSubmatch(line); match != nil {
+				keep = !excluded[match[1]]
+			}
+		}
+		if keep {
+			result.WriteString(chunk)
+		}
+	}
+	return result.String()
+}
+
+// RenderChangelog renders sections under a "# <title>" heading.
+func RenderChangelog(sections []Section, title string) string {
+	parts := []string{"# " + title}
 	for _, section := range sections {
 		if section.Type == SectionRaw {
 			parts = append(parts, "## "+section.Title, section.Body)
@@ -315,16 +339,7 @@ func renderSections(sections []Section) string {
 			parts = append(parts, "## "+section.Title, strings.Join(section.Lines, "\n"))
 		}
 	}
-	return strings.Join(parts, "\n\n")
-}
-
-// RenderChangelog renders sections under a "# <title>" heading.
-func RenderChangelog(sections []Section, title string) string {
-	body := renderSections(sections)
-	if body == "" {
-		return "# " + title + "\n"
-	}
-	return "# " + title + "\n\n" + body + "\n"
+	return strings.Join(parts, "\n\n") + "\n"
 }
 
 // PrependChangelog places entry before existing, trimming existing's edges.

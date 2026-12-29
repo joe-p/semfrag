@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // GenerateOptions configures Generate.
@@ -370,7 +371,12 @@ func resolveNextVersion(blocks []VersionBlock, sections []Section, bump map[stri
 	if err != nil {
 		return "", "", "", err
 	}
-	version, err := HighestBase(append([]string{bumped}, prereleaseBases...)...)
+	candidates := append([]string{bumped}, prereleaseBases...)
+	if level == "" && len(blocks) > 0 && blocks[0].Unreleased {
+		// Non-bumping sections can ship with a version that's already queued.
+		candidates = append(candidates, blocks[0].Version)
+	}
+	version, err := HighestBase(candidates...)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -596,18 +602,13 @@ func Notes(options NotesOptions) (NotesResult, error) {
 	if err != nil {
 		return NotesResult{}, err
 	}
-	excluded := make(map[string]bool, len(options.Exclude))
-	for _, title := range options.Exclude {
-		excluded[title] = true
+	_, notes, _ := strings.Cut(released.Raw, "\n")
+	if len(options.Exclude) > 0 {
+		notes = filterSections(notes, options.Exclude)
 	}
-	sections := make([]Section, 0, len(released.Sections))
-	for _, section := range released.Sections {
-		if excluded[section.Title] {
-			continue
-		}
-		sections = append(sections, section)
-	}
-	return NotesResult{Version: released.Version, Notes: renderSections(sections)}, nil
+	notes = strings.TrimLeft(notes, "\n")
+	notes = strings.TrimRightFunc(notes, unicode.IsSpace)
+	return NotesResult{Version: released.Version, Notes: notes}, nil
 }
 
 func promotePrerelease(options PromoteOptions, document ChangelogDocument, channel PromoteChannel) (PromoteResult, error) {
