@@ -220,7 +220,9 @@ func run(argv []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "%s\n", result.Notes)
+		if result.Notes != "" {
+			fmt.Fprintf(stdout, "%s\n", result.Notes)
+		}
 		return nil
 	}
 	order, bumps, types := configSettings(config)
@@ -232,6 +234,7 @@ func run(argv []string, stdout, stderr io.Writer) error {
 			DryRun:  args.dryRun,
 			Channel: channel,
 			Order:   order,
+			Bump:    bumps,
 			Types:   types,
 		})
 		if err != nil {
@@ -297,7 +300,7 @@ func reportGenerate(stdout, stderr io.Writer, output string, args cliArgs, resul
 		if output == "-" {
 			return nil
 		}
-		if len(result.Fragments) > 0 {
+		if result.Skipped {
 			fmt.Fprintf(stdout, "No version-bumping changelog fragments found; keeping %d fragment(s).\n", len(result.Fragments))
 			return nil
 		}

@@ -129,6 +129,16 @@ func TestCLINotesExcludesConfiguredSections(t *testing.T) {
 	if stdout != "## Features\n\n- Released\n" {
 		t.Fatalf("got %q, want %q", stdout, "## Features\n\n- Released\n")
 	}
+
+	// When all sections are excluded, stdout is empty (no trailing blank line).
+	cliWrite(t, output, "# 1.0.0\n\n## Internal\n\n- Run prettier --fix\n")
+	empty, err := runCLI(t, root, "notes")
+	if err != nil {
+		t.Fatalf("runCLI returned error: %v", err)
+	}
+	if empty != "" {
+		t.Fatalf("got %q, want empty stdout", empty)
+	}
 }
 
 func TestCLIPromoteRequiresKnownChannel(t *testing.T) {
@@ -321,5 +331,57 @@ func TestCLIGenerateSkipsNonBumpingFragments(t *testing.T) {
 	}
 	if preview != "" {
 		t.Fatalf("expected empty stdout for -o -, got %q", preview)
+	}
+}
+
+func TestCLIPrereleaseHoldsNonBumpingFragmentsUntilPromoted(t *testing.T) {
+	root, dir, output := cliRoot(t)
+	original := "# 9.2.4-beta.1 - January 1st, 2026\n\n## Fixes\n\n- Fix\n\n# 9.2.3\n\n## Features\n\n- Old\n"
+	cliWrite(t, output, original)
+	cliWrite(t, filepath.Join(root, "semfrag.json"), `{"sections":[{"title":"Features","bump":"MINOR"},{"title":"Fixes","bump":"PATCH"},{"title":"Tests","notes":false}]}`)
+	fragment := filepath.Join(dir, "test.md")
+	cliWrite(t, fragment, "## Tests\n\n- Add regression test\n")
+
+	stdout, err := runCLI(t, root, "generate")
+	if err != nil {
+		t.Fatalf("runCLI generate returned error: %v", err)
+	}
+	if stdout != "No version-bumping changelog fragments found; keeping 1 fragment(s).\n" {
+		t.Fatalf("unexpected stdout: %q", stdout)
+	}
+	if got := cliRead(t, output); got != original {
+		t.Fatalf("changelog was modified: %q", got)
+	}
+	if _, err := os.Stat(fragment); err != nil {
+		t.Fatalf("fragment was cleared: %v", err)
+	}
+
+	// Promoting beta -> beta fails without modifying anything.
+	if _, err := runCLI(t, root, "promote", "beta"); err == nil {
+		t.Fatal("expected promote beta to fail")
+	}
+	if _, err := os.Stat(fragment); err != nil {
+		t.Fatalf("fragment was cleared on failed promote: %v", err)
+	}
+
+	// Promoting beta -> stable folds the held fragment into 9.2.4 and clears it.
+	if _, err := runCLI(t, root, "promote", "stable"); err != nil {
+		t.Fatalf("runCLI promote stable returned error: %v", err)
+	}
+	if _, err := os.Stat(fragment); !os.IsNotExist(err) {
+		t.Fatalf("expected fragment to be cleared after promote stable, got err=%v", err)
+	}
+	changelog := cliRead(t, output)
+	if !strings.Contains(changelog, "## Tests\n\n- Add regression test") {
+		t.Fatalf("expected Tests section in changelog, got:\n%s", changelog)
+	}
+
+	// Release notes still omit Tests.
+	notes, err := runCLI(t, root, "notes")
+	if err != nil {
+		t.Fatalf("runCLI notes returned error: %v", err)
+	}
+	if notes != "## Fixes\n\n- Fix\n" {
+		t.Fatalf("got notes %q, want %q", notes, "## Fixes\n\n- Fix\n")
 	}
 }

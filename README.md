@@ -523,9 +523,10 @@ each section implies:
 - `title` is required and must be unique.
 - `bump` is optional and must be `MAJOR`, `MINOR`, or `PATCH` (case-insensitive).
   A section without a bump does not affect version bumps. When all pending
-  fragments are non-bumping after a release (and there is no existing unreleased
-  or prerelease bump), `generate` leaves the changelog untouched and keeps those
-  fragments in `changelog.d/` to ship with the next release.
+  fragments are non-bumping after a release or prerelease (with no existing
+  unreleased bump), `generate` leaves the changelog untouched and keeps those
+  fragments in `changelog.d/` to merge with the next bumping change or fold in
+  when the prerelease is promoted.
 - `type` is optional and must be `list` (the default) or `raw` (case-insensitive).
 - `notes` is optional and must be a boolean (default: `true`). Set it to `false`
   to keep the section in the changelog while omitting it from release notes and
