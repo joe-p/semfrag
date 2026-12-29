@@ -1,3 +1,11 @@
+# 0.12.2 - December 29th, 2026
+
+## Fixes
+
+- Merge all pending prereleases since the last stable release during `promote stable`, including earlier prereleases superseded by a higher version bump (for example, `9.2.5-beta.1` followed by `9.3.0-beta.1` promoting to `9.3.0`).
+- Reject `promote` when an `UNRELEASED` section appears below the top of the changelog, matching `generate`.
+- Reject stable promotion when a pending prerelease targets a higher version than the top changelog section, instead of releasing with incomplete notes.
+
 # 0.12.1 - December 29th, 2026
 
 ## Fixes
