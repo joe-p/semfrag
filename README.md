@@ -342,7 +342,9 @@ prerelease blocks:
 ```
 
 If there is no unreleased section, `promote stable` promotes the top prerelease
-to a final release. Custom prerelease tags are not supported.
+to a final release. If any pending prerelease targets a version higher than the
+top section, promotion fails without changing the changelog. Custom prerelease
+tags are not supported.
 
 ### The initial release
 

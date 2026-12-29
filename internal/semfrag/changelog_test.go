@@ -777,6 +777,22 @@ func TestPromoteStableMergesSupersededPrereleases(t *testing.T) {
 	assertEqual(t, notes, NotesResult{Version: "9.3.0", Notes: "## Fixes\n\n- Earlier fix\n\n## Features\n\n- New feature"})
 }
 
+func TestPromoteStableRejectsHigherPendingPrerelease(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	before := "# 9.3.0-beta.2\n\n## Features\n\n- Current feature\n\n" +
+		"# 9.4.0-alpha.1\n\n## Features\n\n- Future feature\n\n" +
+		"# 9.2.5-beta.1\n\n## Fixes\n\n- Earlier fix\n\n" +
+		"# 9.2.4\n\n## Fixes\n\n- Already released\n"
+	writeFile(t, output, before)
+
+	for _, dryRun := range []bool{true, false} {
+		result, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: ChannelStable, DryRun: dryRun, Order: testOrder, Now: testDate})
+		assertErrorContains(t, err, "cannot promote to 9.3.0: pending section 9.4.0-alpha.1 targets a higher version")
+		assertEqual(t, result, PromoteResult{})
+		assertEqual(t, readFile(t, output), before)
+	}
+}
+
 func TestPromoteStableMergesUnreleasedAndSupersededPrereleases(t *testing.T) {
 	_, dir, output := makeRoot(t)
 	writeFile(t, output, "# 9.3.0 - UNRELEASED\n\n## Fixes\n\n- Second fix\n\n# 9.3.0-beta.1 - "+releasedOn+"\n\n## Features\n\n- New feature\n\n# 9.2.5-beta.1 - "+releasedOn+"\n\n## Fixes\n\n- Earlier fix\n\n# 9.2.4 - "+releasedOn+"\n\n## Features\n\n- Old\n")
