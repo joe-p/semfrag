@@ -281,9 +281,50 @@ func TestGenerateKeepsQueuedVersionForNonBumpingFragments(t *testing.T) {
 	assertEqual(t, promoted.Version, "1.3.0")
 }
 
-func TestGenerateMergesNonBumpingFragmentsDuringPrereleaseCycle(t *testing.T) {
+func TestGenerateSkipsNonBumpingFragmentsDuringPrereleaseCycle(t *testing.T) {
 	_, dir, output := makeRoot(t)
-	writeFile(t, output, "# 1.3.0-alpha.1 - "+releasedOn+"\n\n## Features\n\n- feat\n\n# 1.2.3\n\n## Features\n\n- old\n")
+	original := "# 1.3.0-alpha.1 - " + releasedOn + "\n\n## Features\n\n- feat\n\n# 1.2.3\n\n## Features\n\n- old\n"
+	writeFile(t, output, original)
+	docs := filepath.Join(dir, "docs.md")
+	writeFile(t, docs, "## Docs\n\n- docs\n")
+
+	order := orderWith("Docs")
+	result, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false, Order: order, Bump: testBump})
+	if err != nil {
+		t.Fatalf("Generate returned error: %v", err)
+	}
+	assertEqual(t, result.Written, false)
+	assertEqual(t, result.Skipped, true)
+	assertEqual(t, result.Entry, "")
+	assertEqual(t, result.Version, "")
+	assertEqual(t, result.Level, BumpLevel(""))
+	assertEqual(t, result.Previous, "1.2.3")
+	assertEqual(t, result.Fragments, []string{"docs.md"})
+	assertEqual(t, len(result.Cleared), 0)
+	assertEqual(t, readFile(t, output), original)
+	assertEqual(t, fileExists(docs), true)
+
+	// Once a bumping fragment arrives, both merge into the next unreleased section.
+	fix := filepath.Join(dir, "fix.md")
+	writeFile(t, fix, "## Fixes\n\n- fix\n")
+	next, err := Generate(GenerateOptions{Dir: dir, Output: output, Clear: true, DryRun: false, Order: order, Bump: testBump})
+	if err != nil {
+		t.Fatalf("Generate returned error: %v", err)
+	}
+	assertEqual(t, next.Written, true)
+	assertEqual(t, next.Skipped, false)
+	assertEqual(t, next.Version, "1.3.0")
+	assertEqual(t, next.Level, BumpPatch)
+	assertEqual(t, next.Cleared, []string{"docs.md", "fix.md"})
+	assertEqual(t, readFile(t, output), "# 1.3.0 - UNRELEASED\n\n## Fixes\n\n- fix\n\n## Docs\n\n- docs\n\n"+original)
+	assertEqual(t, fileExists(docs), false)
+	assertEqual(t, fileExists(fix), false)
+}
+
+func TestGenerateSkipsNonBumpingFragmentsDuringInitialPrereleaseCycle(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	original := "# 0.1.0-beta.1 - " + releasedOn + "\n\n## Features\n\n- feat\n"
+	writeFile(t, output, original)
 	docs := filepath.Join(dir, "docs.md")
 	writeFile(t, docs, "## Docs\n\n- docs\n")
 
@@ -291,12 +332,175 @@ func TestGenerateMergesNonBumpingFragmentsDuringPrereleaseCycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Generate returned error: %v", err)
 	}
-	assertEqual(t, result.Written, true)
-	assertEqual(t, result.Version, "1.3.0")
-	assertEqual(t, result.Level, BumpLevel(""))
-	assertEqual(t, result.Cleared, []string{"docs.md"})
-	assertEqual(t, readFile(t, output), "# 1.3.0 - UNRELEASED\n\n## Docs\n\n- docs\n\n# 1.3.0-alpha.1 - "+releasedOn+"\n\n## Features\n\n- feat\n\n# 1.2.3\n\n## Features\n\n- old\n")
+	assertEqual(t, result.Written, false)
+	assertEqual(t, result.Skipped, true)
+	assertEqual(t, result.Entry, "")
+	assertEqual(t, readFile(t, output), original)
+	assertEqual(t, fileExists(docs), true)
+}
+
+func TestPromoteFoldsPendingNonBumpingFragmentsIntoPrereleaseAndStable(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	original := "# 1.3.0-beta.1 - " + releasedOn + "\n\n## Features\n\n- feat\n\n# 1.2.3\n\n## Features\n\n- old\n"
+	writeFile(t, output, original)
+	docs := filepath.Join(dir, "docs.md")
+	writeFile(t, docs, "## Docs\n\n- docs\n")
+	order := orderWith("Docs")
+
+	// Dry-run validates and succeeds without writing or clearing.
+	dry, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: ChannelRC, DryRun: true, Order: order, Bump: testBump, Now: testDate})
+	if err != nil {
+		t.Fatalf("Promote dry-run returned error: %v", err)
+	}
+	assertEqual(t, dry, PromoteResult{Version: "1.3.0-rc.1", Written: false})
+	assertEqual(t, readFile(t, output), original)
+	assertEqual(t, fileExists(docs), true)
+
+	// Promoting beta -> rc folds the non-bumping fragment in and clears it.
+	rc, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: ChannelRC, Order: order, Bump: testBump, Now: testDate})
+	if err != nil {
+		t.Fatalf("Promote rc returned error: %v", err)
+	}
+	assertEqual(t, rc, PromoteResult{Version: "1.3.0-rc.1", Written: true})
+	assertEqual(t, readFile(t, output), "# 1.3.0-rc.1 - "+releasedOn+"\n\n## Features\n\n- feat\n\n## Docs\n\n- docs\n\n# 1.2.3\n\n## Features\n\n- old\n")
 	assertEqual(t, fileExists(docs), false)
+
+	// Another non-bumping fragment added before stable is folded into stable.
+	moreDocs := filepath.Join(dir, "more-docs.md")
+	writeFile(t, moreDocs, "## Docs\n\n- more docs\n")
+	stable, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: ChannelStable, Order: order, Bump: testBump, Now: testDate})
+	if err != nil {
+		t.Fatalf("Promote stable returned error: %v", err)
+	}
+	assertEqual(t, stable, PromoteResult{Version: "1.3.0", Written: true})
+	assertEqual(t, readFile(t, output), "# 1.3.0 - "+releasedOn+"\n\n## Features\n\n- feat\n\n## Docs\n\n- more docs\n- docs\n\n# 1.2.3\n\n## Features\n\n- old\n")
+	assertEqual(t, fileExists(moreDocs), false)
+}
+
+func TestPromoteKeepsHistoricalSectionTitlesWithPendingFragments(t *testing.T) {
+	for _, channel := range []PromoteChannel{ChannelRC, ChannelStable} {
+		t.Run(string(channel), func(t *testing.T) {
+			_, dir, output := makeRoot(t)
+			original := "# 1.3.0-beta.1\n\n## Bug Fixes\n\n- Fix a crash\n\n# 1.2.3\n\n## Features\n\n- Old\n"
+			writeFile(t, output, original)
+			writeFile(t, filepath.Join(dir, "docs.md"), "## Docs\n\n- Update docs\n")
+			options := PromoteOptions{Output: output, Dir: dir, Channel: channel, Order: orderWith("Docs"), Bump: testBump, Now: testDate, DryRun: true}
+
+			dry, err := Promote(options)
+			if err != nil {
+				t.Fatalf("Promote dry-run returned error: %v", err)
+			}
+			assertEqual(t, dry.Written, false)
+			assertEqual(t, readFile(t, output), original)
+			assertEqual(t, readDir(t, dir), []string{"docs.md"})
+
+			options.DryRun = false
+			result, err := Promote(options)
+			if err != nil {
+				t.Fatalf("Promote returned error: %v", err)
+			}
+			version := "1.3.0"
+			if channel == ChannelRC {
+				version += "-rc.1"
+			}
+			assertEqual(t, result, PromoteResult{Version: version, Written: true})
+			assertEqual(t, readFile(t, output), "# "+version+" - "+releasedOn+"\n\n## Docs\n\n- Update docs\n\n## Bug Fixes\n\n- Fix a crash\n\n# 1.2.3\n\n## Features\n\n- Old\n")
+			assertEqual(t, len(readDir(t, dir)), 0)
+		})
+	}
+}
+
+func TestPromoteCanBeRetriedAfterStagingOrWriteFails(t *testing.T) {
+	for _, failure := range []string{"fragment staging", "changelog write"} {
+		t.Run(failure, func(t *testing.T) {
+			root, dir, output := makeRoot(t)
+			original := "# 1.3.0-beta.1\n\n## Fixes\n\n- Fix\n"
+			first := filepath.Join(dir, "a.md")
+			second := filepath.Join(dir, "b.md")
+			writeFile(t, output, original)
+			writeFile(t, first, "## Docs\n\n- First\n")
+			writeFile(t, second, "## Docs\n\n- Second\n")
+			options := PromoteOptions{Output: output, Dir: dir, Channel: ChannelRC, Order: orderWith("Docs"), Bump: testBump, Now: testDate}
+			originalRename := renameFile
+			t.Cleanup(func() { renameFile = originalRename })
+			renameFile = func(from, to string) error {
+				if (failure == "fragment staging" && from == second) || (failure == "changelog write" && filepath.Base(to) == filepath.Base(output)) {
+					if fileExists(first) {
+						t.Error("first fragment was not staged before the failure")
+					}
+					return os.ErrPermission
+				}
+				return originalRename(from, to)
+			}
+
+			_, err := Promote(options)
+			if !errors.Is(err, os.ErrPermission) {
+				t.Fatalf("expected permission error, got %v", err)
+			}
+			assertEqual(t, readFile(t, output), original)
+			assertEqual(t, readDir(t, root), []string{"CHANGELOG.md", "changelog.d"})
+			assertEqual(t, readDir(t, dir), []string{"a.md", "b.md"})
+			assertEqual(t, readFile(t, first), "## Docs\n\n- First\n")
+			assertEqual(t, readFile(t, second), "## Docs\n\n- Second\n")
+
+			renameFile = originalRename
+			result, err := Promote(options)
+			if err != nil {
+				t.Fatalf("promotion retry returned error: %v", err)
+			}
+			assertEqual(t, result, PromoteResult{Version: "1.3.0-rc.1", Written: true})
+			assertEqual(t, readFile(t, output), "# 1.3.0-rc.1 - "+releasedOn+"\n\n## Fixes\n\n- Fix\n\n## Docs\n\n- First\n- Second\n")
+			assertEqual(t, len(readDir(t, dir)), 0)
+		})
+	}
+}
+
+func TestPromoteKeepsFragmentsEditedWhileStaging(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	first := filepath.Join(dir, "a.md")
+	second := filepath.Join(dir, "b.md")
+	writeFile(t, output, "# 1.3.0-beta.1\n\n## Fixes\n\n- Fix\n")
+	writeFile(t, first, "## Docs\n\n- First\n")
+	writeFile(t, second, "## Docs\n\n- Second\n")
+
+	originalRename := renameFile
+	t.Cleanup(func() { renameFile = originalRename })
+	renameFile = func(from, to string) error {
+		if from == first {
+			writeFile(t, second, "## Docs\n\n- Edited second\n")
+		}
+		return originalRename(from, to)
+	}
+
+	_, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: ChannelRC, Order: orderWith("Docs"), Bump: testBump, Now: testDate})
+	if err != nil {
+		t.Fatalf("Promote returned error: %v", err)
+	}
+	assertEqual(t, readFile(t, output), "# 1.3.0-rc.1 - "+releasedOn+"\n\n## Fixes\n\n- Fix\n\n## Docs\n\n- First\n- Second\n")
+	assertEqual(t, readDir(t, dir), []string{"b.md"})
+	assertEqual(t, readFile(t, second), "## Docs\n\n- Edited second\n")
+}
+
+func TestPromoteRejectsPendingBumpingOrInvalidFragmentsDuringPrerelease(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	original := "# 1.3.0-beta.1 - " + releasedOn + "\n\n## Features\n\n- feat\n\n# 1.2.3\n\n## Features\n\n- old\n"
+	writeFile(t, output, original)
+	order := orderWith("Docs")
+
+	fix := filepath.Join(dir, "fix.md")
+	writeFile(t, fix, "## Fixes\n\n- fix\n")
+	_, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: ChannelStable, Order: order, Bump: testBump, Now: testDate})
+	assertErrorContains(t, err, "pending fragment")
+	assertEqual(t, readFile(t, output), original)
+	assertEqual(t, fileExists(fix), true)
+	os.Remove(fix)
+
+	bad := filepath.Join(dir, "bad.md")
+	writeFile(t, bad, "## Unknown\n\n- oops\n")
+	_, err = Promote(PromoteOptions{Output: output, Dir: dir, Channel: ChannelStable, Order: order, Bump: testBump, Now: testDate})
+	assertErrorContains(t, err, `unknown changelog section "## Unknown"`)
+	assertEqual(t, readFile(t, output), original)
+	assertEqual(t, fileExists(bad), true)
 }
 
 func TestGenerateAllowsNonBumpingFragmentsForInitialRelease(t *testing.T) {

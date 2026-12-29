@@ -11,6 +11,12 @@ import (
 // MergeSections merges groups of sections by title, keeping first-seen order
 // (or order when given) and collapsing duplicate list items and raw bodies.
 func MergeSections(groups [][]Section, order []string, types SectionTypes) ([]Section, error) {
+	return mergeSections(groups, order, types, true)
+}
+
+// mergeSections can apply the configured order without rejecting historical
+// headings. Unlisted sections follow the configured ones in first-seen order.
+func mergeSections(groups [][]Section, order []string, types SectionTypes, validateTitles bool) ([]Section, error) {
 	ordered := []*Section{}
 	byTitle := map[string]*Section{}
 	rawBodies := map[string]map[string]bool{}
@@ -18,7 +24,7 @@ func MergeSections(groups [][]Section, order []string, types SectionTypes) ([]Se
 
 	for _, group := range groups {
 		for _, section := range group {
-			if order != nil {
+			if validateTitles && order != nil {
 				if err := assertKnownSection(section.Title, order); err != nil {
 					return nil, err
 				}
