@@ -805,6 +805,21 @@ func TestPromoteStableMergesUnreleasedAndSupersededPrereleases(t *testing.T) {
 	assertEqual(t, readFile(t, output), "# 9.3.0 - "+releasedOn+"\n\n## Fixes\n\n- Second fix\n- Earlier fix\n\n## Features\n\n- New feature\n\n# 9.2.4 - "+releasedOn+"\n\n## Features\n\n- Old\n")
 }
 
+func TestPromoteRejectsUnreleasedBelowTop(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	before := "# 9.3.0-beta.1\n\n## Features\n\n- Current feature\n\n" +
+		"# 9.2.5 - UNRELEASED\n\n## Fixes\n\n- Stray unreleased fix\n\n" +
+		"# 9.2.4\n\n## Fixes\n\n- Already released\n"
+	writeFile(t, output, before)
+
+	for _, channel := range []PromoteChannel{ChannelStable, ChannelBeta} {
+		result, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: channel, DryRun: false, Order: testOrder, Now: testDate})
+		assertErrorContains(t, err, "an UNRELEASED section must appear only at the top of the changelog")
+		assertEqual(t, result, PromoteResult{})
+		assertEqual(t, readFile(t, output), before)
+	}
+}
+
 func TestPrereleaseFailsWithoutUnreleasedSection(t *testing.T) {
 	_, dir, output := makeRoot(t)
 	writeFile(t, output, "# 1.0.0\n\n## Features\n\n- Released 1.0!\n")
