@@ -137,7 +137,7 @@ type InitResult struct {
 // DefaultInitialVersion is used when Init is not given a version.
 const DefaultInitialVersion = "1.0.0"
 
-// renameFile is a test seam for atomicWrite.
+// renameFile is a test seam for changelog replacement and fragment staging.
 var renameFile = os.Rename
 
 func listFragments(dir string) ([]string, error) {
@@ -590,21 +590,84 @@ func Promote(options PromoteOptions) (PromoteResult, error) {
 		}
 	}
 
-	var result PromoteResult
+	var version, content string
 	if options.Channel == ChannelStable {
-		result, err = promoteStable(options, document, pendingSections)
+		version, content, err = renderStablePromotion(options, document, pendingSections)
 	} else {
-		result, err = promotePrerelease(options, document, options.Channel, pendingSections)
+		version, content, err = renderPrereleasePromotion(options, document, pendingSections)
 	}
 	if err != nil {
 		return PromoteResult{}, err
 	}
-	if !options.DryRun && len(pending) > 0 {
-		if _, err := clearFragments(dir, pending); err != nil {
+	if !options.DryRun {
+		if err := writePromotion(options.Output, content, dir, pending); err != nil {
 			return PromoteResult{}, err
 		}
 	}
-	return result, nil
+	return PromoteResult{Version: version, Written: !options.DryRun}, nil
+}
+
+// writePromotion moves consumed fragments out of the queue before committing
+// the changelog. A staging or write error rolls the moves back.
+func writePromotion(output, content, dir string, pending []Fragment) error {
+	if len(pending) == 0 {
+		return atomicWrite(output, content)
+	}
+	// Keep staging on the same filesystem as the fragments. ReadFragments
+	// ignores this directory, including any backups left for manual recovery.
+	staging, err := os.MkdirTemp(dir, ".semfrag-promote-")
+	if err != nil {
+		return err
+	}
+	var moved []string
+	rollback := func(cause error) error {
+		if err := restorePromotionFragments(dir, staging, moved); err != nil {
+			return errors.Join(cause, fmt.Errorf("could not restore all fragments from %s: %w", staging, err))
+		}
+		return errors.Join(cause, os.Remove(staging))
+	}
+
+	for _, fragment := range pending {
+		path := filepath.Join(dir, fragment.Name)
+		current, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return rollback(err)
+		}
+		// Keep files edited since they were read for the promotion.
+		if string(current) != fragment.Content {
+			continue
+		}
+		if err := renameFile(path, filepath.Join(staging, fragment.Name)); err != nil {
+			return rollback(err)
+		}
+		moved = append(moved, fragment.Name)
+	}
+	if err := atomicWrite(output, content); err != nil {
+		return rollback(err)
+	}
+	// The fragments are now published and out of the queue. Do not report
+	// a failed promotion if only discarding the hidden backups fails.
+	_ = os.RemoveAll(staging)
+	return nil
+}
+
+func restorePromotionFragments(dir, staging string, moved []string) error {
+	var restoreErr error
+	for _, name := range moved {
+		path := filepath.Join(dir, name)
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			if err == nil {
+				err = fmt.Errorf("fragment %s was recreated", path)
+			}
+			restoreErr = errors.Join(restoreErr, err)
+			continue
+		}
+		restoreErr = errors.Join(restoreErr, renameFile(filepath.Join(staging, name), path))
+	}
+	return restoreErr
 }
 
 func latestReleased(blocks []VersionBlock, output string) (VersionBlock, error) {
@@ -656,24 +719,21 @@ func Notes(options NotesOptions) (NotesResult, error) {
 	return NotesResult{Version: released.Version, Notes: notes}, nil
 }
 
-func promotePrerelease(options PromoteOptions, document ChangelogDocument, channel PromoteChannel, pendingSections []Section) (PromoteResult, error) {
+func renderPrereleasePromotion(options PromoteOptions, document ChangelogDocument, pendingSections []Section) (string, string, error) {
 	top := document.Blocks[0]
-	if _, err := ParseVersion(top.Version); err != nil {
-		return PromoteResult{}, err
-	}
 	versions := make([]string, len(document.Blocks))
 	for i, block := range document.Blocks {
 		versions[i] = block.Version
 	}
-	version, err := NextPrerelease(top.Version, string(channel), versions)
+	version, err := NextPrerelease(top.Version, string(options.Channel), versions)
 	if err != nil {
-		return PromoteResult{}, err
+		return "", "", err
 	}
 	sections := top.Sections
 	if len(pendingSections) > 0 {
 		sections, err = mergeSections([][]Section{top.Sections, pendingSections}, options.Order, options.Types, false)
 		if err != nil {
-			return PromoteResult{}, err
+			return "", "", err
 		}
 	}
 	title := version + " - " + FormatReleaseDate(releaseTime(options.Now))
@@ -683,20 +743,15 @@ func promotePrerelease(options PromoteOptions, document ChangelogDocument, chann
 		remainder = append(remainder, block.Raw)
 	}
 
-	if !options.DryRun {
-		content := withPreamble(document.Preamble, PrependChangelog(strings.Join(remainder, "\n\n"), entry))
-		if err := atomicWrite(options.Output, content); err != nil {
-			return PromoteResult{}, err
-		}
-	}
-	return PromoteResult{Version: version, Written: !options.DryRun}, nil
+	content := withPreamble(document.Preamble, PrependChangelog(strings.Join(remainder, "\n\n"), entry))
+	return version, content, nil
 }
 
-func promoteStable(options PromoteOptions, document ChangelogDocument, pendingSections []Section) (PromoteResult, error) {
+func renderStablePromotion(options PromoteOptions, document ChangelogDocument, pendingSections []Section) (string, string, error) {
 	blocks := document.Blocks
 	base, err := BaseVersion(blocks[0].Version)
 	if err != nil {
-		return PromoteResult{}, err
+		return "", "", err
 	}
 
 	consumed := []VersionBlock{}
@@ -708,7 +763,7 @@ func promoteStable(options PromoteOptions, document ChangelogDocument, pendingSe
 		}
 		blockBase, err := BaseVersion(block.Version)
 		if err != nil {
-			return PromoteResult{}, err
+			return "", "", err
 		}
 		if blockBase != base {
 			break
@@ -726,7 +781,7 @@ func promoteStable(options PromoteOptions, document ChangelogDocument, pendingSe
 	}
 	sections, err := mergeSections(groups, options.Order, options.Types, false)
 	if err != nil {
-		return PromoteResult{}, err
+		return "", "", err
 	}
 
 	title := base + " - " + FormatReleaseDate(releaseTime(options.Now))
@@ -736,13 +791,8 @@ func promoteStable(options PromoteOptions, document ChangelogDocument, pendingSe
 		remainder = append(remainder, block.Raw)
 	}
 
-	if !options.DryRun {
-		content := withPreamble(document.Preamble, PrependChangelog(strings.Join(remainder, "\n\n"), entry))
-		if err := atomicWrite(options.Output, content); err != nil {
-			return PromoteResult{}, err
-		}
-	}
-	return PromoteResult{Version: base, Written: !options.DryRun}, nil
+	content := withPreamble(document.Preamble, PrependChangelog(strings.Join(remainder, "\n\n"), entry))
+	return base, content, nil
 }
 
 func releaseTime(now time.Time) time.Time {

@@ -410,6 +410,77 @@ func TestPromoteKeepsHistoricalSectionTitlesWithPendingFragments(t *testing.T) {
 	}
 }
 
+func TestPromoteCanBeRetriedAfterStagingOrWriteFails(t *testing.T) {
+	for _, failure := range []string{"fragment staging", "changelog write"} {
+		t.Run(failure, func(t *testing.T) {
+			root, dir, output := makeRoot(t)
+			original := "# 1.3.0-beta.1\n\n## Fixes\n\n- Fix\n"
+			first := filepath.Join(dir, "a.md")
+			second := filepath.Join(dir, "b.md")
+			writeFile(t, output, original)
+			writeFile(t, first, "## Docs\n\n- First\n")
+			writeFile(t, second, "## Docs\n\n- Second\n")
+			options := PromoteOptions{Output: output, Dir: dir, Channel: ChannelRC, Order: orderWith("Docs"), Bump: testBump, Now: testDate}
+			originalRename := renameFile
+			t.Cleanup(func() { renameFile = originalRename })
+			renameFile = func(from, to string) error {
+				if (failure == "fragment staging" && from == second) || (failure == "changelog write" && filepath.Base(to) == filepath.Base(output)) {
+					if fileExists(first) {
+						t.Error("first fragment was not staged before the failure")
+					}
+					return os.ErrPermission
+				}
+				return originalRename(from, to)
+			}
+
+			_, err := Promote(options)
+			if !errors.Is(err, os.ErrPermission) {
+				t.Fatalf("expected permission error, got %v", err)
+			}
+			assertEqual(t, readFile(t, output), original)
+			assertEqual(t, readDir(t, root), []string{"CHANGELOG.md", "changelog.d"})
+			assertEqual(t, readDir(t, dir), []string{"a.md", "b.md"})
+			assertEqual(t, readFile(t, first), "## Docs\n\n- First\n")
+			assertEqual(t, readFile(t, second), "## Docs\n\n- Second\n")
+
+			renameFile = originalRename
+			result, err := Promote(options)
+			if err != nil {
+				t.Fatalf("promotion retry returned error: %v", err)
+			}
+			assertEqual(t, result, PromoteResult{Version: "1.3.0-rc.1", Written: true})
+			assertEqual(t, readFile(t, output), "# 1.3.0-rc.1 - "+releasedOn+"\n\n## Fixes\n\n- Fix\n\n## Docs\n\n- First\n- Second\n")
+			assertEqual(t, len(readDir(t, dir)), 0)
+		})
+	}
+}
+
+func TestPromoteKeepsFragmentsEditedWhileStaging(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	first := filepath.Join(dir, "a.md")
+	second := filepath.Join(dir, "b.md")
+	writeFile(t, output, "# 1.3.0-beta.1\n\n## Fixes\n\n- Fix\n")
+	writeFile(t, first, "## Docs\n\n- First\n")
+	writeFile(t, second, "## Docs\n\n- Second\n")
+
+	originalRename := renameFile
+	t.Cleanup(func() { renameFile = originalRename })
+	renameFile = func(from, to string) error {
+		if from == first {
+			writeFile(t, second, "## Docs\n\n- Edited second\n")
+		}
+		return originalRename(from, to)
+	}
+
+	_, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: ChannelRC, Order: orderWith("Docs"), Bump: testBump, Now: testDate})
+	if err != nil {
+		t.Fatalf("Promote returned error: %v", err)
+	}
+	assertEqual(t, readFile(t, output), "# 1.3.0-rc.1 - "+releasedOn+"\n\n## Fixes\n\n- Fix\n\n## Docs\n\n- First\n- Second\n")
+	assertEqual(t, readDir(t, dir), []string{"b.md"})
+	assertEqual(t, readFile(t, second), "## Docs\n\n- Edited second\n")
+}
+
 func TestPromoteRejectsPendingBumpingOrInvalidFragmentsDuringPrerelease(t *testing.T) {
 	_, dir, output := makeRoot(t)
 	original := "# 1.3.0-beta.1 - " + releasedOn + "\n\n## Features\n\n- feat\n\n# 1.2.3\n\n## Features\n\n- old\n"
