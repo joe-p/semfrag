@@ -759,6 +759,67 @@ func TestPromoteStablePromotesTopPrerelease(t *testing.T) {
 	assertEqual(t, readFile(t, output), "# 1.0.1 - "+releasedOn+"\n\n## Fixes\n\n- More\n- First\n\n# 1.0.0\n\n## Features\n\n- Released 1.0!\n")
 }
 
+func TestPromoteStableMergesSupersededPrereleases(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	writeFile(t, output, "# 9.3.0-beta.1 - "+releasedOn+"\n\n## Features\n\n- New feature\n\n# 9.2.5-beta.1 - "+releasedOn+"\n\n## Fixes\n\n- Earlier fix\n\n# 9.2.4 - "+releasedOn+"\n\n## Features\n\n- Old\n")
+
+	result, err := Promote(PromoteOptions{Output: output, Dir: dir, DryRun: false, Channel: ChannelStable, Order: testOrder, Now: testDate})
+	if err != nil {
+		t.Fatalf("Promote returned error: %v", err)
+	}
+	assertEqual(t, result, PromoteResult{Version: "9.3.0", Written: true})
+	assertEqual(t, readFile(t, output), "# 9.3.0 - "+releasedOn+"\n\n## Fixes\n\n- Earlier fix\n\n## Features\n\n- New feature\n\n# 9.2.4 - "+releasedOn+"\n\n## Features\n\n- Old\n")
+
+	notes, err := Notes(NotesOptions{Output: output})
+	if err != nil {
+		t.Fatalf("Notes returned error: %v", err)
+	}
+	assertEqual(t, notes, NotesResult{Version: "9.3.0", Notes: "## Fixes\n\n- Earlier fix\n\n## Features\n\n- New feature"})
+}
+
+func TestPromoteStableRejectsHigherPendingPrerelease(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	before := "# 9.3.0-beta.2\n\n## Features\n\n- Current feature\n\n" +
+		"# 9.4.0-alpha.1\n\n## Features\n\n- Future feature\n\n" +
+		"# 9.2.5-beta.1\n\n## Fixes\n\n- Earlier fix\n\n" +
+		"# 9.2.4\n\n## Fixes\n\n- Already released\n"
+	writeFile(t, output, before)
+
+	for _, dryRun := range []bool{true, false} {
+		result, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: ChannelStable, DryRun: dryRun, Order: testOrder, Now: testDate})
+		assertErrorContains(t, err, "cannot promote to 9.3.0: pending prerelease 9.4.0-alpha.1 targets a higher version")
+		assertEqual(t, result, PromoteResult{})
+		assertEqual(t, readFile(t, output), before)
+	}
+}
+
+func TestPromoteStableMergesUnreleasedAndSupersededPrereleases(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	writeFile(t, output, "# 9.3.0 - UNRELEASED\n\n## Fixes\n\n- Second fix\n\n# 9.3.0-beta.1 - "+releasedOn+"\n\n## Features\n\n- New feature\n\n# 9.2.5-beta.1 - "+releasedOn+"\n\n## Fixes\n\n- Earlier fix\n\n# 9.2.4 - "+releasedOn+"\n\n## Features\n\n- Old\n")
+
+	result, err := Promote(PromoteOptions{Output: output, Dir: dir, DryRun: false, Channel: ChannelStable, Order: testOrder, Now: testDate})
+	if err != nil {
+		t.Fatalf("Promote returned error: %v", err)
+	}
+	assertEqual(t, result, PromoteResult{Version: "9.3.0", Written: true})
+	assertEqual(t, readFile(t, output), "# 9.3.0 - "+releasedOn+"\n\n## Fixes\n\n- Second fix\n- Earlier fix\n\n## Features\n\n- New feature\n\n# 9.2.4 - "+releasedOn+"\n\n## Features\n\n- Old\n")
+}
+
+func TestPromoteRejectsUnreleasedBelowTop(t *testing.T) {
+	_, dir, output := makeRoot(t)
+	before := "# 9.3.0-beta.1\n\n## Features\n\n- Current feature\n\n" +
+		"# 9.2.5 - UNRELEASED\n\n## Fixes\n\n- Stray unreleased fix\n\n" +
+		"# 9.2.4\n\n## Fixes\n\n- Already released\n"
+	writeFile(t, output, before)
+
+	for _, channel := range []PromoteChannel{ChannelStable, ChannelBeta} {
+		result, err := Promote(PromoteOptions{Output: output, Dir: dir, Channel: channel, DryRun: false, Order: testOrder, Now: testDate})
+		assertErrorContains(t, err, "an UNRELEASED section must appear only at the top of the changelog")
+		assertEqual(t, result, PromoteResult{})
+		assertEqual(t, readFile(t, output), before)
+	}
+}
+
 func TestPrereleaseFailsWithoutUnreleasedSection(t *testing.T) {
 	_, dir, output := makeRoot(t)
 	writeFile(t, output, "# 1.0.0\n\n## Features\n\n- Released 1.0!\n")

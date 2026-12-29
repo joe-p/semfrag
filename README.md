@@ -322,7 +322,9 @@ fragments can generate a plain `1.0.1 - UNRELEASED` on top of the prerelease:
 ```
 
 `promote stable` finalizes the version by merging the unreleased section and all
-same-version prerelease sections into `1.0.1` and removing the prerelease blocks:
+pending prerelease sections since the last stable release (including earlier
+prereleases superseded by a higher bump) into `1.0.1` and removing the
+prerelease blocks:
 
 ```md
 # 1.0.1 - January 1st, 2026
@@ -340,7 +342,9 @@ same-version prerelease sections into `1.0.1` and removing the prerelease blocks
 ```
 
 If there is no unreleased section, `promote stable` promotes the top prerelease
-to a final release. Custom prerelease tags are not supported.
+to a final release. If any pending prerelease targets a version higher than the
+top section, promotion fails without changing the changelog. Custom prerelease
+tags are not supported.
 
 ### The initial release
 

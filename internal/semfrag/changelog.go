@@ -563,6 +563,11 @@ func Promote(options PromoteOptions) (PromoteResult, error) {
 	if len(blocks) == 0 {
 		return PromoteResult{}, fmt.Errorf("no version to promote in %s", options.Output)
 	}
+	for i := 1; i < len(blocks); i++ {
+		if blocks[i].Unreleased {
+			return PromoteResult{}, fmt.Errorf("an UNRELEASED section must appear only at the top of the changelog")
+		}
+	}
 	current := currentChannel(blocks[0])
 	if !slices.Contains(promoteSources[options.Channel], current) {
 		return PromoteResult{}, fmt.Errorf("cannot promote %s to %s in %s", current, options.Channel, options.Output)
@@ -761,12 +766,12 @@ func renderStablePromotion(options PromoteOptions, document ChangelogDocument, p
 		if !block.Unreleased && PrereleaseOf(block.Version) == "" {
 			break
 		}
-		blockBase, err := BaseVersion(block.Version)
+		comparison, err := CompareBase(block.Version, base)
 		if err != nil {
 			return "", "", err
 		}
-		if blockBase != base {
-			break
+		if comparison > 0 {
+			return "", "", fmt.Errorf("cannot promote to %s: pending prerelease %s targets a higher version", base, block.Version)
 		}
 		consumed = append(consumed, block)
 		index++
