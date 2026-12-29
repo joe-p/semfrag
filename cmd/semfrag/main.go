@@ -55,8 +55,10 @@ Commands:
                         stable, alpha, beta or rc. "stable" finalizes the top
                         unreleased or prerelease section, merging all pending
                         prereleases since the last stable release. The other
-                        channels tag the top section as a prerelease. Fails if
-                        fragments are pending.
+                        channels tag the top section as a prerelease. Run
+                        generate first if fragments are pending, unless promoting
+                        an existing prerelease with only non-bumping fragments,
+                        which are merged and cleared.
   latest                Print the latest released version from the changelog.
   notes                 Print the changelog body of the latest release, without
                         the version heading. Useful for release notes.
@@ -90,10 +92,10 @@ Promotion:
   and "promote stable" accepts any of them. For example, "promote alpha" renames
   the top "1.0.1 - UNRELEASED" section to "1.0.1-alpha.1 - January 1st, 2026".
   Repeating it for the same version increments the number; a different channel
-  restarts at .1. New fragments still generate a plain "1.0.1 - UNRELEASED" on
-  top. "promote stable" then merges the unreleased section and all pending
-  prerelease sections since the last stable release into
-  "1.0.1 - January 1st, 2026" and removes them.
+  restarts at .1. New version-bumping fragments can generate a plain
+  "1.0.1 - UNRELEASED" on top. "promote stable" then merges the unreleased
+  section and all pending prereleases since the last stable release into
+  "1.0.1 - January 1st, 2026".
 
 Config file:
   A JSON object with a "sections" array listing the allowed sections in the order
@@ -222,7 +224,9 @@ func run(argv []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "%s\n", result.Notes)
+		if result.Notes != "" {
+			fmt.Fprintf(stdout, "%s\n", result.Notes)
+		}
 		return nil
 	}
 	order, bumps, types := configSettings(config)
@@ -234,6 +238,7 @@ func run(argv []string, stdout, stderr io.Writer) error {
 			DryRun:  args.dryRun,
 			Channel: channel,
 			Order:   order,
+			Bump:    bumps,
 			Types:   types,
 		})
 		if err != nil {
@@ -299,7 +304,7 @@ func reportGenerate(stdout, stderr io.Writer, output string, args cliArgs, resul
 		if output == "-" {
 			return nil
 		}
-		if len(result.Fragments) > 0 {
+		if result.Skipped {
 			fmt.Fprintf(stdout, "No version-bumping changelog fragments found; keeping %d fragment(s).\n", len(result.Fragments))
 			return nil
 		}

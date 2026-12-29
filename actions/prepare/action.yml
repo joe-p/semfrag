@@ -103,7 +103,11 @@ runs:
         version="$(semfrag latest --output "$CHANGELOG")"
         notes_file="${RUNNER_TEMP}/semfrag/notes.md"
         mkdir -p "$(dirname "$notes_file")"
-        semfrag notes "${args[@]}" > "$notes_file"
+        notes_args=(--output "$CHANGELOG")
+        if [ -n "$CONFIG" ]; then
+          notes_args+=(--config "$CONFIG")
+        fi
+        semfrag notes "${notes_args[@]}" > "$notes_file"
         new_delimiter() {
           printf 'SEMFRAG_NOTES_%s' "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
         }
